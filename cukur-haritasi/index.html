@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111418">
+<title>Çukur Haritası</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root { --bg:#111418; --panel:#1b2027; --line:#2c333d; --text:#e8ecf1; --dim:#8b95a3;
+          --cukur:#ff4d4d; --kasis:#3d9bff; --belirsiz:#c9a227; --ok:#3ccf7a; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font: 15px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { padding: calc(env(safe-area-inset-top) + 10px) 12px 8px; background:var(--panel); border-bottom:1px solid var(--line); }
+  .row { display:flex; align-items:center; gap:8px; }
+  h1 { font-size:17px; margin:0; flex:1; letter-spacing:.2px; }
+  #startBtn { border:0; border-radius:10px; padding:10px 18px; font-weight:700; font-size:15px; background:var(--ok); color:#06210f; }
+  #startBtn.on { background:var(--cukur); color:#fff; }
+  .chips { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; }
+  .chip { background:#0d1014; border:1px solid var(--line); border-radius:8px; padding:3px 8px; font-size:12px; color:var(--dim); }
+  .chip b { color:var(--text); font-weight:600; }
+  .chip.good b { color:var(--ok); } .chip.bad b { color:var(--cukur); }
+  #graph { width:100%; height:64px; display:block; margin-top:8px; background:#0d1014; border-radius:8px; }
+  #map { flex:1; min-height:200px; }
+  #diag { font-size:12px; margin-top:6px; color:var(--dim); }
+  #diag .err { color:#fff; background:#7a1f1f; border-radius:8px; padding:8px 10px; margin-top:6px; }
+  #diag .warn { color:#1b1400; background:#e0b43a; border-radius:8px; padding:8px 10px; margin-top:6px; }
+  #nomap { flex:1; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--dim); padding:20px; }
+  footer { background:var(--panel); border-top:1px solid var(--line); padding:8px 12px calc(env(safe-area-inset-bottom) + 8px); }
+  .counts { display:flex; gap:12px; font-size:13px; color:var(--dim); margin-bottom:8px; flex-wrap:wrap; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:-1px; }
+  .btns { display:flex; gap:8px; }
+  .btns button, .sheet button { flex:1; border:1px solid var(--line); background:#232a33; color:var(--text);
+    border-radius:9px; padding:9px 6px; font-size:13px; }
+  #toast { position:fixed; left:50%; top:40%; transform:translate(-50%,-50%) scale(.9); opacity:0; pointer-events:none;
+    padding:14px 22px; border-radius:14px; font-weight:800; font-size:22px; transition:.18s; z-index:2000; color:#fff; }
+  #toast.show { opacity:.95; transform:translate(-50%,-50%) scale(1); }
+  .sheet { position:fixed; inset:auto 0 0 0; background:var(--panel); border-top:1px solid var(--line); border-radius:16px 16px 0 0;
+    padding:16px 16px calc(env(safe-area-inset-bottom) + 16px); z-index:1500; transform:translateY(105%); transition:.2s; }
+  .sheet.open { transform:none; }
+  .sheet h2 { margin:0 0 12px; font-size:16px; }
+  .sheet label { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:12px 0; font-size:14px; }
+  .sheet small { color:var(--dim); display:block; font-size:12px; margin-top:2px; }
+  .sheet input[type=range] { flex:1; }
+  .note { font-size:12px; color:var(--dim); margin-top:10px; }
+  .leaflet-popup-content-wrapper { background:var(--panel); color:var(--text); border-radius:12px; }
+  .leaflet-popup-tip { background:var(--panel); }
+  .leaflet-popup-content { margin:12px 14px; min-width:220px; }
+  .pp h3 { margin:0 0 4px; font-size:16px; }
+  .pp .meta { color:var(--dim); font-size:12px; margin-bottom:6px; }
+  .pp ul { margin:6px 0; padding-left:16px; font-size:12px; }
+  .pp .lbl { display:flex; gap:6px; margin-top:8px; }
+  .pp .lbl button { flex:1; border:1px solid var(--line); background:#232a33; color:var(--text); border-radius:8px; padding:7px 4px; font-size:12px; }
+  .pp .lbl button.sel { outline:2px solid #fff; }
+  .pp .del { margin-top:6px; width:100%; background:transparent; border:0; color:var(--dim); font-size:12px; padding:4px; }
+  .pp svg { width:100%; height:54px; background:#0d1014; border-radius:6px; display:block; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>Çukur Haritası</h1>
+    <button id="startBtn">Başlat</button>
+  </div>
+  <div class="chips">
+    <span class="chip" id="cGps">GPS <b>—</b></span>
+    <span class="chip" id="cSpd">Hız <b>—</b></span>
+    <span class="chip" id="cHz">Sensör <b>—</b></span>
+    <span class="chip" id="cFwd">Yön öğrenimi <b>—</b></span>
+  </div>
+  <canvas id="graph"></canvas>
+  <div id="diag"></div>
+</header>
+<div id="map"></div>
+<footer>
+  <div class="counts">
+    <span><span class="dot" style="background:var(--cukur)"></span>Çukur <b id="nC">0</b></span>
+    <span><span class="dot" style="background:var(--kasis)"></span>Kasis <b id="nK">0</b></span>
+    <span><span class="dot" style="background:var(--belirsiz)"></span>Belirsiz <b id="nB">0</b></span>
+    <span>Etiketli <b id="nL">0</b></span>
+    <span>Ayıklanan <b id="nG">0</b></span>
+  </div>
+  <div class="btns">
+    <button id="followBtn">📍 Takip: açık</button>
+    <button id="setBtn">⚙️ Ayarlar</button>
+    <button id="expBtn">⬇️ Veriyi indir</button>
+  </div>
+</footer>
+
+<div class="sheet" id="sheet">
+  <h2>Ayarlar</h2>
+  <label><span>Hassasiyet eşiği <b id="trigV"></b><small>Düşük = daha çok algılar. Varsayılan 2,5. Çok yanlış alarm verirse yükseltin.</small></span>
+    <input type="range" id="trig" min="1.5" max="6" step="0.1"></label>
+  <label><span>Sesli bildirim<small>Çukurda kalın çift bip, kasiste ince tek bip.</small></span><input type="checkbox" id="sound"></label>
+  <label><span>Masa testi modu<small>Hız şartını kapatır; telefonu masaya vurarak deneyebilirsiniz.</small></span><input type="checkbox" id="testMode"></label>
+  <label><span>Telefon hareketlerini göster<small>Ayıklanan sarsıntıları da haritada gri gösterir.</small></span><input type="checkbox" id="showNoise"></label>
+  <div class="btns" style="margin-top:14px">
+    <button id="demoBtn">🧪 Örnek veri ekle</button>
+    <button id="clrBtn">🗑️ Hepsini sil</button>
+  </div>
+  <div class="btns" style="margin-top:8px"><button id="closeSheet">Kapat</button></div>
+  <p class="note">Veriler yalnızca bu telefonda, bu tarayıcıda saklanır. Sürüş sırasında telefona dokunmayın; etiketlemeyi sürüşten sonra yapın.</p>
+</div>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+window.__errs = [];
+window.addEventListener('error', e => { window.__errs.push(e.message); showDiag(); });
+function showDiag(extra) {
+  const el = document.getElementById('diag'); if (!el) return;
+  let h = '';
+  if (!window.isSecureContext) h += '<div class="err">⚠️ Sayfa güvenli (https) bağlantıdan açılmamış. Telefon bu durumda hareket sensörünü ve GPS\'i kapatıyor. Dosyayı GitHub Pages\'e yükleyip https://… adresinden açın.</div>';
+  if (window.__noMap) h += '<div class="warn">Harita kütüphanesi yüklenemedi (internet?). Algılama yine de çalışır, noktalar kaydedilir.</div>';
+  if (extra) h += extra;
+  if (window.__errs.length) h += '<div class="err">Hata: ' + window.__errs.slice(-2).join(' | ') + '</div>';
+  el.innerHTML = h;
+}
+// Çukur Haritası — algılama motoru (DOM'suz, test edilebilir)
+// Telefonun duruşundan bağımsız: yerçekimi yönü sürekli tahmin edilir,
+// ileri yön GPS hız değişimlerinden öğrenilir.
+
+function v3(x, y, z) { return [x || 0, y || 0, z || 0]; }
+function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+function mul(a, k) { return [a[0] * k, a[1] * k, a[2] * k]; }
+function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function len(a) { return Math.sqrt(dot(a, a)); }
+function norm(a) { const l = len(a); return l > 1e-9 ? mul(a, 1 / l) : [0, 0, 0]; }
+
+class Detector {
+  constructor(cfg) {
+    this.cfg = Object.assign({
+      trig: 3.0,        // m/s² — dikey sarsıntı eşiği
+      minSpeed: 2.8,    // m/s (~10 km/h) altında algılama yok
+      pre: 0.4,         // tetik öncesi analiz penceresi (s)
+      post: 1.2,        // tetik sonrası bekleme (s)
+      refractory: 1.6,  // iki olay arası en az süre (s)
+      wheelbase: 2.6,   // dingil mesafesi (m)
+      testMode: false   // hız şartını kapatır (masa testi)
+    }, cfg || {});
+    this.reset();
+  }
+
+  reset() {
+    this.g = null; this.t0 = null; this.tPrev = null;
+    this.ahLP = [0, 0, 0];
+    this.fwdS = [0, 0, 0]; this.fwdQ = 0;
+    this.gSnap = null; this.gSnapT = 0;
+    this.buf = []; this.speeds = [];
+    this.lastDvdt = null; this.pending = null; this.lastEvt = -1e9;
+    this.ignored = 0;
+  }
+
+  // GPS hızı (m/s) — t: saniye (sensörlerle aynı saat)
+  addSpeed(t, v) {
+    if (v == null || !isFinite(v)) return;
+    const prev = this.speeds[this.speeds.length - 1];
+    if (prev && t - prev.t > 0.3 && t - prev.t < 3.5) {
+      this.lastDvdt = { t, val: (v - prev.v) / (t - prev.t) };
+    }
+    this.speeds.push({ t, v });
+    while (this.speeds.length && this.speeds[0].t < t - 30) this.speeds.shift();
+  }
+
+  speedAt(t) {
+    let best = null;
+    for (const s of this.speeds) { if (s.t <= t + 0.5) best = s; else break; }
+    if (!best || t - best.t > 5) return null;
+    return best.v;
+  }
+
+  fwdInfo() {
+    if (!this.g) return { conf: 0, f: null };
+    const gh = norm(this.g);
+    const fh = sub(this.fwdS, mul(gh, dot(this.fwdS, gh)));
+    const conf = Math.min(1, this.fwdQ / 15);
+    return { conf, f: len(fh) > 1e-6 ? norm(fh) : null };
+  }
+
+  // ag: accelerationIncludingGravity [x,y,z] m/s²; rot: rotationRate (alpha,beta,gamma) deg/s
+  // acc: işletim sisteminin yerçekimsiz ivmesi (varsa) — yerçekimi = ag - acc
+  addSample(t, ag, rot, acc) {
+    if (this.t0 == null) this.t0 = t;
+    const dt = this.tPrev == null ? 0.016 : Math.min(0.2, Math.max(0.001, t - this.tPrev));
+    this.tPrev = t;
+    const osG = acc && isFinite(acc[0]) ? sub(ag, acc) : null;
+    const gIn = osG && len(osG) > 7 ? osG : ag;
+    if (!this.g) this.g = gIn.slice();
+    const a = 1 - Math.exp(-dt / (gIn === ag ? 2.0 : 0.15));
+    this.g = add(this.g, mul(sub(gIn, this.g), a));
+    this.osGravity = gIn !== ag;
+    const gm = len(this.g); if (gm < 1) return null;
+    const gh = mul(this.g, 1 / gm);
+
+    // telefon döndüyse ileri yön öğrenimini sıfırla
+    if (!this.gSnap) { this.gSnap = gh; this.gSnapT = t; }
+    else if (t - this.gSnapT > 1.0) {
+      const ang = Math.acos(Math.max(-1, Math.min(1, dot(this.gSnap, gh)))) * 180 / Math.PI;
+      if (ang > 20) { this.fwdS = [0, 0, 0]; this.fwdQ = 0; }
+      this.gSnap = gh; this.gSnapT = t;
+    }
+
+    const dv = dot(ag, gh);
+    const av = dv - gm;                       // + : yukarı itme, - : düşüş
+    const ah = sub(ag, mul(gh, dv));          // yatay ivme
+    const b = 1 - Math.exp(-dt / 0.5);
+    this.ahLP = add(this.ahLP, mul(sub(ah, this.ahLP), b));
+
+    // ileri yön öğrenimi: hızlanma/frenleme sırasında yatay ivme ileri ekseni gösterir
+    this.fwdS = mul(this.fwdS, Math.exp(-dt / 180));
+    this.fwdQ *= Math.exp(-dt / 180);
+    if (this.lastDvdt && t - this.lastDvdt.t < 1.5 && Math.abs(this.lastDvdt.val) > 0.7) {
+      this.fwdS = add(this.fwdS, mul(this.ahLP, this.lastDvdt.val * dt));
+      this.fwdQ += dt;
+    }
+
+    // dönme hızı: rotationRate.alpha=z, beta=x, gamma=y
+    const w = [rot[1] || 0, rot[2] || 0, rot[0] || 0];
+    const wh = sub(w, mul(gh, dot(w, gh)));   // direksiyon dönüşü (dikey eksen) çıkarıldı
+    const fi = this.fwdInfo();
+    let pitch = null, roll = null;
+    if (fi.conf >= 0.3 && fi.f) {
+      const l = cross(gh, fi.f);
+      pitch = dot(wh, l); roll = dot(wh, fi.f);
+    }
+    this.buf.push({ t, av, ah: len(ah), wh: len(wh), pitch, roll });
+    while (this.buf.length && this.buf[0].t < t - 6) this.buf.shift();
+
+    const warm = t - this.t0 > 2.0;
+    if (!this.pending && warm && t - this.lastEvt > this.cfg.refractory && Math.abs(av) > this.cfg.trig) {
+      const sp = this.speedAt(t);
+      if (this.cfg.testMode || (sp != null && sp >= this.cfg.minSpeed)) this.pending = { tTrig: t };
+    }
+    if (this.pending && t >= this.pending.tTrig + this.cfg.post) {
+      const ev = this.analyze(this.pending.tTrig);
+      this.lastEvt = this.pending.tTrig; this.pending = null;
+      return ev;
+    }
+    return null;
+  }
+
+  analyze(tTrig) {
+    const c = this.cfg;
+    const win = this.buf.filter(s => s.t >= tTrig - c.pre && s.t <= tTrig + c.post);
+    let peak = 0;
+    for (const s of win) peak = Math.max(peak, Math.abs(s.av));
+
+    // 1) ilk sapmanın yönü
+    let i0 = win.findIndex(s => Math.abs(s.av) > 0.4 * peak);
+    if (i0 < 0) i0 = 0;
+    const firstSign = Math.sign(win[i0].av) || 1;
+
+    // 2) ilk dalganın süresi
+    let i1 = i0;
+    while (i1 + 1 < win.length && Math.sign(win[i1 + 1].av) === firstSign && Math.abs(win[i1 + 1].av) > 0.15 * peak) i1++;
+    const dur = win[i1].t - win[i0].t + 0.016;
+
+    // 3) çift darbe (ön + arka teker)
+    const peaks = [];
+    for (let i = 1; i < win.length - 1; i++) {
+      const m = Math.abs(win[i].av);
+      if (m > 0.45 * peak && m >= Math.abs(win[i - 1].av) && m >= Math.abs(win[i + 1].av)) {
+        if (!peaks.length || win[i].t - peaks[peaks.length - 1].t > 0.12) peaks.push({ t: win[i].t, m });
+        else if (m > peaks[peaks.length - 1].m) peaks[peaks.length - 1] = { t: win[i].t, m };
+      }
+    }
+    const vNow = this.speedAt(tTrig);
+    let doubleHit = null;
+    if (peaks.length >= 2 && vNow && vNow > 1) {
+      const exp = c.wheelbase / vNow;
+      doubleHit = peaks.slice(1).some(p => {
+        const d = p.t - peaks[0].t;
+        return d > 0.1 && Math.abs(d - exp) < 0.45 * exp + 0.06;
+      });
+    }
+
+    // 4) öncesinde yavaşlama
+    let vBefore = null;
+    for (const s of this.speeds) if (s.t >= tTrig - 7 && s.t <= tTrig - 2) vBefore = Math.max(vBefore || 0, s.v);
+    const drop = (vBefore && vNow != null && vBefore > 1) ? (vBefore - vNow) / vBefore : null;
+
+    // 5) yatma şekli
+    let pMax = 0, rMax = 0, hasRot = false, whMax = 0, ahMax = 0;
+    for (const s of win) {
+      whMax = Math.max(whMax, s.wh); ahMax = Math.max(ahMax, s.ah);
+      if (s.pitch != null) { hasRot = true; pMax = Math.max(pMax, Math.abs(s.pitch)); rMax = Math.max(rMax, Math.abs(s.roll)); }
+    }
+    const R = hasRot ? rMax / (pMax + 1) : null;
+
+    let s = 0; const why = [];
+    if (firstSign < 0) { s += 1.0; why.push('önce düşüş (+)'); } else { s -= 1.0; why.push('önce yükselme (−)'); }
+    if (drop != null) {
+      if (drop > 0.25) { s -= 0.8; why.push(`öncesinde %${Math.round(drop * 100)} yavaşlama (−)`); }
+      else if (drop < 0.08) { s += 0.5; why.push('hız kesmeden girildi (+)'); }
+    }
+    if (dur < 0.10) { s += 0.4; why.push(`kısa darbe ${Math.round(dur * 1000)} ms (+)`); }
+    else if (dur > 0.22) { s -= 0.4; why.push(`uzun dalga ${Math.round(dur * 1000)} ms (−)`); }
+    if (R != null) {
+      if (R > 1.4) { s += 0.7; why.push('yana yattı (+)'); }
+      else if (R < 0.6) { s -= 0.7; why.push('öne-arkaya yattı (−)'); }
+    }
+    if (doubleHit === true) why.push('ön+arka teker darbesi ✓');
+
+    let type = s >= 0.9 ? 'cukur' : s <= -0.9 ? 'kasis' : 'belirsiz';
+    const handling = whMax > 150 || ahMax > 1.6 * peak + 2;
+    if (handling) { type = 'gurultu'; why.push('telefon hareketi gibi'); }
+
+    const base = win.length ? win[0].t : tTrig;
+    const trace = [];
+    for (let i = 0; i < win.length; i += Math.max(1, Math.floor(win.length / 120))) {
+      trace.push([+(win[i].t - base).toFixed(3), +win[i].av.toFixed(2)]);
+    }
+    return {
+      t: tTrig, type, score: +s.toFixed(2), peakG: +(peak / 9.81).toFixed(2),
+      firstSign, durMs: Math.round(dur * 1000), drop: drop == null ? null : +drop.toFixed(2),
+      kmh: vNow == null ? null : Math.round(vNow * 3.6), R: R == null ? null : +R.toFixed(2),
+      doubleHit, why, trace
+    };
+  }
+}
+
+if (typeof module !== 'undefined') module.exports = { Detector };
+
+
+// ---------- kalıcı veri ----------
+const KEY = 'cukurHaritasi_v1';
+const store = (() => {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+  d = d || {};
+  d.events = d.events || []; d.tracks = d.tracks || [];
+  d.settings = Object.assign({ trig: 2.5, sound: true, testMode: false, showNoise: false }, d.settings || {});
+  return d;
+})();
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }, 300);
+}
+
+const COLORS = { cukur: '#ff4d4d', kasis: '#3d9bff', belirsiz: '#c9a227', gurultu: '#6b7480', yanlis: '#6b7480' };
+const NAMES = { cukur: 'Çukur', kasis: 'Kasis', belirsiz: 'Belirsiz', gurultu: 'Telefon hareketi', yanlis: 'Yanlış alarm' };
+const $ = id => document.getElementById(id);
+const now = () => performance.now() / 1000;
+
+// ---------- harita ----------
+const HAS_MAP = typeof L !== 'undefined';
+let map, evLayer, trackLayer;
+if (HAS_MAP) {
+  map = L.map('map', { zoomControl: false, attributionControl: true }).setView([39.0, 35.0], 6);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+  evLayer = L.layerGroup().addTo(map);
+  trackLayer = L.layerGroup().addTo(map);
+} else {
+  window.__noMap = true;
+  const m = document.getElementById('map'); m.id = 'nomap'; m.textContent = 'Harita yok — algılanan noktalar yine de kaydediliyor.';
+  const stub = { setView() { return stub; }, getZoom: () => 16, getCenter: () => ({ lat: 0, lng: 0 }), on() {}, closePopup() {} };
+  map = stub;
+}
+let meMarker = null, follow = true, curTrack = null, curLine = null;
+map.on('dragstart', () => setFollow(false));
+function setFollow(v) { follow = v; $('followBtn').textContent = '📍 Takip: ' + (v ? 'açık' : 'kapalı'); }
+$('followBtn').onclick = () => { setFollow(!follow); if (follow && lastPos) map.setView([lastPos.lat, lastPos.lng], Math.max(map.getZoom(), 16)); };
+
+function drawTracks() {
+  if (!HAS_MAP) return;
+  trackLayer.clearLayers();
+  for (const tr of store.tracks) if (tr.length > 1) L.polyline(tr, { color: '#9aa7b8', weight: 3, opacity: .45 }).addTo(trackLayer);
+  curLine = null;
+}
+
+function shownType(e) { return e.label || e.type; }
+function drawEvents() {
+  if (HAS_MAP) evLayer.clearLayers();
+  const n = { cukur: 0, kasis: 0, belirsiz: 0, gurultu: 0 }; let labeled = 0;
+  for (const e of store.events) {
+    n[e.type] = (n[e.type] || 0) + 1; if (e.label) labeled++;
+    const st = shownType(e);
+    if (!HAS_MAP) continue;
+    if ((e.type === 'gurultu' && !e.label && !store.settings.showNoise) || st === 'yanlis' && !store.settings.showNoise) continue;
+    const m = L.circleMarker([e.lat, e.lng], {
+      radius: 6 + Math.min(8, e.peakG * 8), color: e.label ? '#ffffff' : COLORS[st], weight: e.label ? 2.5 : 1.5,
+      fillColor: COLORS[st], fillOpacity: .85
+    }).addTo(evLayer);
+    m.bindPopup(() => popupHtml(e), { maxWidth: 280 });
+    m.on('popupopen', ev => bindPopup(ev.popup, e));
+  }
+  $('nC').textContent = n.cukur; $('nK').textContent = n.kasis; $('nB').textContent = n.belirsiz;
+  $('nG').textContent = n.gurultu; $('nL').textContent = labeled;
+}
+
+function traceSvg(tr) {
+  if (!tr || tr.length < 2) return '';
+  const T = tr[tr.length - 1][0] || 1; let A = 1;
+  for (const p of tr) A = Math.max(A, Math.abs(p[1]));
+  const pts = tr.map(p => `${(p[0] / T * 100).toFixed(1)},${(27 - p[1] / A * 24).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 100 54" preserveAspectRatio="none"><line x1="0" y1="27" x2="100" y2="27" stroke="#2c333d" stroke-width=".6"/>
+    <polyline points="${pts}" fill="none" stroke="#e8ecf1" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function popupHtml(e) {
+  const d = new Date(e.ts);
+  const time = d.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const lb = (k, txt) => `<button data-l="${k}" class="${e.label === k ? 'sel' : ''}">${txt}</button>`;
+  return `<div class="pp"><h3 style="color:${COLORS[e.type]}">Tahmin: ${NAMES[e.type]}</h3>
+    <div class="meta">${time} · ${e.kmh != null ? e.kmh + ' km/h' : 'hız yok'} · şiddet ${e.peakG} g · puan ${e.score > 0 ? '+' : ''}${e.score}</div>
+    ${traceSvg(e.trace)}
+    <ul>${e.why.map(w => `<li>${w}</li>`).join('')}</ul>
+    <div style="font-size:12px;color:#8b95a3">Aslında neydi?</div>
+    <div class="lbl">${lb('cukur', 'Çukur')}${lb('kasis', 'Kasis')}${lb('yanlis', 'Yanlış alarm')}</div>
+    <button class="del" data-del="1">Bu kaydı sil</button></div>`;
+}
+function bindPopup(popup, e) {
+  const el = popup.getElement(); if (!el) return;
+  el.querySelectorAll('[data-l]').forEach(b => b.onclick = () => {
+    e.label = e.label === b.dataset.l ? null : b.dataset.l; save(); map.closePopup(); drawEvents();
+  });
+  const del = el.querySelector('[data-del]');
+  del.onclick = () => {
+    if (del.dataset.armed) { store.events = store.events.filter(x => x !== e); save(); map.closePopup(); drawEvents(); }
+    else { del.dataset.armed = 1; del.textContent = 'Silmek için tekrar dokunun'; del.style.color = '#ff4d4d'; }
+  };
+}
+
+// ---------- ses + bildirim ----------
+let actx = null;
+function beep(type) {
+  if (!store.settings.sound || !actx) return;
+  const seq = type === 'cukur' ? [[220, 0], [220, .22]] : type === 'kasis' ? [[880, 0]] : type === 'belirsiz' ? [[520, 0]] : [];
+  for (const [f, dl] of seq) {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = f; o.type = 'square';
+    const t0 = actx.currentTime + dl;
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+    o.connect(g).connect(actx.destination); o.start(t0); o.stop(t0 + 0.18);
+  }
+}
+let toastT = null;
+function toast(type) {
+  if (type === 'gurultu' && !store.settings.testMode) return;
+  const t = $('toast'); t.textContent = NAMES[type]; t.style.background = COLORS[type];
+  t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1200);
+}
+
+// ---------- konum ----------
+let lastPos = null, posHist = [], gpsWatch = null;
+function hav(a, b) {
+  const R = 6371000, r = Math.PI / 180, dLa = (b.lat - a.lat) * r, dLo = (b.lng - a.lng) * r;
+  const x = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLo / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+function onPos(p) {
+  const t = now();
+  const c = p.coords, pos = { t, lat: c.latitude, lng: c.longitude, acc: c.accuracy };
+  let sp = c.speed;
+  const prev = posHist[posHist.length - 1];
+  if ((sp == null || isNaN(sp)) && prev && t - prev.t > 0.5) sp = hav(prev, pos) / (t - prev.t);
+  pos.speed = sp;
+  posHist.push(pos); while (posHist.length && posHist[0].t < t - 60) posHist.shift();
+  lastPos = pos;
+  if (sp != null) det.addSpeed(t, sp);
+  chip('cGps', `±${Math.round(c.accuracy)} m`, c.accuracy < 25 ? 'good' : c.accuracy > 60 ? 'bad' : '');
+  chip('cSpd', sp != null ? `${Math.round(sp * 3.6)} km/h` : '—', '');
+  if (!HAS_MAP) {} else if (!meMarker) meMarker = L.circleMarker([pos.lat, pos.lng], { radius: 7, color: '#fff', weight: 2, fillColor: '#3ccf7a', fillOpacity: 1 }).addTo(map);
+  else meMarker.setLatLng([pos.lat, pos.lng]);
+  if (follow) map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 16), { animate: false });
+  if (curTrack && c.accuracy < 50) {
+    const last = curTrack[curTrack.length - 1];
+    if (!last || hav({ lat: last[0], lng: last[1] }, pos) > 12) {
+      curTrack.push([+pos.lat.toFixed(6), +pos.lng.toFixed(6)]);
+      if (!HAS_MAP) {} else if (!curLine) curLine = L.polyline(curTrack, { color: '#3ccf7a', weight: 4, opacity: .7 }).addTo(trackLayer);
+      else curLine.setLatLngs(curTrack);
+      save();
+    }
+  }
+}
+function posAt(t) {
+  if (!posHist.length) return null;
+  let a = null, b = null;
+  for (const p of posHist) { if (p.t <= t) a = p; else { b = p; break; } }
+  if (a && b) { const k = (t - a.t) / (b.t - a.t); return { lat: a.lat + (b.lat - a.lat) * k, lng: a.lng + (b.lng - a.lng) * k, acc: Math.max(a.acc, b.acc) }; }
+  return a || b;
+}
+
+// ---------- sensör ----------
+const det = new Detector({ trig: store.settings.trig, testMode: store.settings.testMode });
+let running = false, sCount = 0, sCountT = 0, wakeLock = null;
+const gbuf = [];
+let motionTotal = 0;
+function onMotion(e) {
+  motionTotal++;
+  const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
+  const t = now();
+  const a = e.acceleration, r = e.rotationRate || {};
+  const ev = det.addSample(t, [g.x, g.y, g.z], [r.alpha, r.beta, r.gamma],
+    a && a.x != null ? [a.x, a.y, a.z] : null);
+  sCount++;
+  const s = det.buf[det.buf.length - 1]; if (s) { gbuf.push([t, s.av]); while (gbuf.length && gbuf[0][0] < t - 6) gbuf.shift(); }
+  if (ev) handleEvent(ev);
+}
+function handleEvent(ev) {
+  let p = posAt(ev.t), noLoc = false;
+  if (!p) { const c = map.getCenter(); p = { lat: c.lat, lng: c.lng, acc: null }; noLoc = true; }
+  const rec = Object.assign({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    ts: Date.now() - Math.round((now() - ev.t) * 1000), lat: +p.lat.toFixed(6), lng: +p.lng.toFixed(6),
+    gpsAcc: p.acc == null ? null : Math.round(p.acc), noLoc, label: null, trig: det.cfg.trig }, ev);
+  delete rec.t;
+  if (noLoc) rec.why = rec.why.concat('konum yoktu (harita merkezine kondu)');
+  store.events.push(rec); save(); drawEvents();
+  if (ev.type === 'gurultu' && store.settings.testMode) toast('gurultu');
+  if (ev.type !== 'gurultu') { beep(ev.type); toast(ev.type); if (navigator.vibrate) navigator.vibrate(ev.type === 'cukur' ? [80, 60, 80] : 60); }
+}
+
+function chip(id, txt, cls) { const el = $(id); el.querySelector('b').textContent = txt; el.className = 'chip ' + (cls || ''); }
+setInterval(() => {
+  const t = now();
+  if (running) {
+    const hz = sCountT ? Math.round(sCount / (t - sCountT)) : 0; sCount = 0; sCountT = t;
+    chip('cHz', hz ? hz + ' Hz' : 'veri yok', hz >= 40 ? 'good' : hz < 15 ? 'bad' : '');
+    const fi = det.fwdInfo(); chip('cFwd', Math.round(fi.conf * 100) + '%', fi.conf >= 0.3 ? 'good' : '');
+  }
+}, 1000);
+
+async function requestWake() {
+  try { if ('wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); } } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') requestWake(); });
+
+async function start() {
+  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (actx && actx.state === 'suspended') actx.resume();
+  let permNote = '';
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+    try { const r = await DeviceMotionEvent.requestPermission(); if (r !== 'granted') permNote = 'Tarayıcı hareket sensörü iznine "' + r + '" dedi; yine de deneniyor. '; }
+    catch (e) { permNote = 'Sensör izni sorulamadı (' + e.message + '); yine de deneniyor. '; }
+  }
+  if (!('geolocation' in navigator)) permNote += 'Bu tarayıcıda konum desteği yok. ';
+  window.__permNote = permNote;
+  det.reset(); posHist = []; sCount = 0; sCountT = now();
+  window.addEventListener('devicemotion', onMotion);
+  if ('geolocation' in navigator) gpsWatch = navigator.geolocation.watchPosition(onPos, err => chip('cGps', err.code === 1 ? 'izin yok' : 'hata', 'bad'),
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  curTrack = []; store.tracks.push(curTrack); curLine = null;
+  await requestWake();
+  motionTotal = 0;
+  setTimeout(() => {
+    if (!running) return;
+    if (motionTotal === 0) showDiag('<div class="err">' + (window.__permNote || '') + 'Başlattıktan sonra 3 saniyedir hiç hareket sensörü verisi gelmedi. Sayfa https ile açılmadıysa ya da tarayıcı sensör erişimini engelliyorsa bu olur. Chrome\'da: Ayarlar › Site ayarları › Hareket sensörleri › İzin ver.</div>');
+    else showDiag(store.settings.testMode ? '<div style="margin-top:6px">✓ Sensör çalışıyor. Masa testi: telefonu masaya koyup yanına yumrukla vurun ya da telefonu 3–4 cm kaldırıp masaya bırakın.</div>' : '');
+  }, 3000);
+  running = true; $('startBtn').textContent = 'Durdur'; $('startBtn').classList.add('on'); setFollow(true);
+}
+function stop() {
+  window.removeEventListener('devicemotion', onMotion);
+  if (gpsWatch != null) navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null;
+  if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
+  if (curTrack && curTrack.length < 2) store.tracks = store.tracks.filter(x => x !== curTrack);
+  curTrack = null; save();
+  running = false; $('startBtn').textContent = 'Başlat'; $('startBtn').classList.remove('on');
+  chip('cHz', '—', ''); chip('cFwd', '—', '');
+}
+$('startBtn').onclick = () => running ? stop() : start();
+function alertBox(msg) { const t = $('toast'); t.textContent = msg; t.style.background = '#333'; t.style.fontSize = '15px';
+  t.classList.add('show'); setTimeout(() => { t.classList.remove('show'); t.style.fontSize = ''; }, 3000); }
+
+// ---------- canlı grafik ----------
+const cv = $('graph'), cx = cv.getContext('2d');
+function drawGraph() {
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1;
+  if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, w, h);
+  const S = 8, mid = h / 2, k = (h / 2 - 3) / S, trig = det.cfg.trig, t1 = now();
+  cx.strokeStyle = '#2c333d'; cx.setLineDash([4, 4]); cx.lineWidth = 1;
+  for (const y of [mid - trig * k, mid + trig * k]) { cx.beginPath(); cx.moveTo(0, y); cx.lineTo(w, y); cx.stroke(); }
+  cx.setLineDash([]);
+  cx.fillStyle = '#8b95a3'; cx.font = '10px system-ui'; cx.fillText('yukarı', 4, 11); cx.fillText('aşağı', 4, h - 4);
+  if (gbuf.length > 1) {
+    cx.strokeStyle = '#e8ecf1'; cx.lineWidth = 1.2; cx.beginPath();
+    gbuf.forEach(([t, v], i) => { const x = w - (t1 - t) / 6 * w, y = mid - Math.max(-S, Math.min(S, v)) * k; i ? cx.lineTo(x, y) : cx.moveTo(x, y); });
+    cx.stroke();
+  }
+  requestAnimationFrame(drawGraph);
+}
+requestAnimationFrame(drawGraph);
+
+// ---------- ayarlar ----------
+function applySettings() {
+  const s = store.settings;
+  $('trig').value = s.trig; $('trigV').textContent = (+s.trig).toFixed(1) + ' m/s²';
+  $('sound').checked = s.sound; $('testMode').checked = s.testMode; $('showNoise').checked = s.showNoise;
+  det.cfg.trig = +s.trig; det.cfg.testMode = s.testMode;
+}
+$('trig').oninput = e => { store.settings.trig = +e.target.value; applySettings(); save(); };
+$('sound').onchange = e => { store.settings.sound = e.target.checked; save(); };
+$('testMode').onchange = e => { store.settings.testMode = e.target.checked; applySettings(); save(); };
+$('showNoise').onchange = e => { store.settings.showNoise = e.target.checked; save(); drawEvents(); };
+$('setBtn').onclick = () => $('sheet').classList.add('open');
+$('closeSheet').onclick = () => $('sheet').classList.remove('open');
+$('clrBtn').onclick = function () {
+  if (!this.dataset.armed) { this.dataset.armed = 1; this.textContent = 'Emin misiniz? Tekrar dokunun'; return; }
+  store.events = []; store.tracks = []; save(); drawEvents(); drawTracks();
+  delete this.dataset.armed; this.textContent = '🗑️ Hepsini sil';
+};
+$('expBtn').onclick = () => {
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  const name = `cukur-verisi-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+  const blob = new Blob([JSON.stringify({ version: 1, exported: d.toISOString(), ua: navigator.userAgent,
+    settings: store.settings, events: store.events, tracks: store.tracks })], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+};
+
+// ---------- örnek veri (sentetik sürüş; gerçek algılayıcıdan geçer) ----------
+$('demoBtn').onclick = () => {
+  const c = map.getCenter(), d = new Detector({ trig: det.cfg.trig });
+  const hs = (t, t0, w) => (t >= t0 && t < t0 + w) ? Math.sin(Math.PI * (t - t0) / w) : 0;
+  let v = 0, lg = -1, made = 0; const dt = 1 / 60, base = now();
+  for (let t = 0; t < 46; t += dt) {
+    let ax = t < 10 ? 1.4 : (t >= 20 && t < 24) ? -2.1 : (t >= 26 && t < 32) ? 1.17 : 0;
+    v = Math.max(0, v + ax * dt);
+    let az = 0, pitch = 0, roll = 0;
+    for (const t0 of [25, 25 + 2.6 / 5.5]) { az += 4 * hs(t, t0, .25) - 3 * hs(t, t0 + .25, .2); pitch += 20 * (hs(t, t0, .25) - hs(t, t0 + .25, .2)); }
+    for (const t0 of [38, 38 + 2.6 / 12.5]) { az += -5 * hs(t, t0, .05) + 8 * hs(t, t0 + .05, .05); roll += 25 * (-hs(t, t0, .05) + hs(t, t0 + .05, .06)); }
+    const n = () => (Math.random() - .5) * .6;
+    if (t - lg >= 1) { d.addSpeed(t, v); lg = t; }
+    // telefon düz: cihaz x = ileri, y = sol, z = yukarı
+    const ev = d.addSample(t, [ax + n(), n(), 9.81 + az + n()], [0, pitch, roll], [ax, 0, az]);
+    if (ev) {
+      const dist = 40 + made * 120;
+      const rec = Object.assign({ id: 'demo' + made + Date.now().toString(36), ts: Date.now(), lat: +(c.lat + dist / 111320).toFixed(6),
+        lng: +(c.lng + made * 0.0004).toFixed(6), gpsAcc: 5, noLoc: false, label: null, demo: true, trig: d.cfg.trig }, ev);
+      delete rec.t; rec.why = rec.why.concat('örnek veri'); store.events.push(rec); made++;
+    }
+  }
+  save(); drawEvents(); $('sheet').classList.remove('open');
+  if (made) map.setView([c.lat + 0.0008, c.lng], 17);
+};
+
+applySettings(); drawTracks(); drawEvents(); showDiag();
+const fb = store.events[store.events.length - 1];
+if (fb) map.setView([fb.lat, fb.lng], 15);
+</script>
+</body>
+</html>
