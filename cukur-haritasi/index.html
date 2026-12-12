@@ -36,6 +36,8 @@
     border-radius:9px; padding:9px 6px; font-size:13px; }
   #toast { position:fixed; left:50%; top:40%; transform:translate(-50%,-50%) scale(.9); opacity:0; pointer-events:none;
     padding:14px 22px; border-radius:14px; font-weight:800; font-size:22px; transition:.18s; z-index:2000; color:#fff; }
+  #trainFlash { position:fixed; inset:0; pointer-events:none; z-index:1900; opacity:0; transition:opacity .25s; }
+  #trainFlash.on { opacity:.35; }
   #toast.show { opacity:.95; transform:translate(-50%,-50%) scale(1); }
   .sheet { position:fixed; inset:auto 0 0 0; background:var(--panel); border-top:1px solid var(--line); border-radius:16px 16px 0 0;
     padding:16px 16px calc(env(safe-area-inset-bottom) + 16px); z-index:1500; transform:translateY(105%); transition:.2s; }
@@ -69,6 +71,7 @@
     <span class="chip" id="cSpd">Hız <b>—</b></span>
     <span class="chip" id="cHz">Sensör <b>—</b></span>
     <span class="chip" id="cFwd">Yön öğrenimi <b>—</b></span>
+    <span class="chip" id="cMic" style="display:none">🎙️ <b>—</b></span>
   </div>
   <canvas id="graph"></canvas>
   <div id="diag"></div>
@@ -81,6 +84,7 @@
     <span><span class="dot" style="background:var(--belirsiz)"></span>Belirsiz <b id="nB">0</b></span>
     <span>Etiketli <b id="nL">0</b></span>
     <span>Ayıklanan <b id="nG">0</b></span>
+    <span id="trCount" style="display:none">🎙️ Eğitim: <b id="nTc">0</b> çukur, <b id="nTk">0</b> kasis</span>
   </div>
   <div class="btns">
     <button id="followBtn">📍 Takip: açık</button>
@@ -93,6 +97,7 @@
   <h2>Ayarlar</h2>
   <label><span>Hassasiyet eşiği <b id="trigV"></b><small>Düşük = daha çok algılar. Varsayılan 2,5. Çok yanlış alarm verirse yükseltin.</small></span>
     <input type="range" id="trig" min="1.5" max="6" step="0.1"></label>
+  <label><span>🎙️ Eğitim modu<small>Sürüşte çukurdan geçince "çukur", kasisten geçince "kasis" deyin. O anın son 8 saniyelik sensör kaydı etiketlenip saklanır. Yanlış dediyseniz "iptal" deyin.</small></span><input type="checkbox" id="training"></label>
   <label><span>Sesli bildirim<small>Çukurda kalın çift bip, kasiste ince tek bip.</small></span><input type="checkbox" id="sound"></label>
   <label><span>Masa testi modu<small>Hız şartını kapatır; telefonu masaya vurarak deneyebilirsiniz.</small></span><input type="checkbox" id="testMode"></label>
   <label><span>Telefon hareketlerini göster<small>Ayıklanan sarsıntıları da haritada gri gösterir.</small></span><input type="checkbox" id="showNoise"></label>
@@ -104,6 +109,7 @@
   <p class="note">Veriler yalnızca bu telefonda, bu tarayıcıda saklanır. Sürüş sırasında telefona dokunmayın; etiketlemeyi sürüşten sonra yapın.</p>
 </div>
 <div id="toast"></div>
+<div id="trainFlash"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -114,6 +120,7 @@ function showDiag(extra) {
   let h = '';
   if (!window.isSecureContext) h += '<div class="err">⚠️ Sayfa güvenli (https) bağlantıdan açılmamış. Telefon bu durumda hareket sensörünü ve GPS\'i kapatıyor. Dosyayı GitHub Pages\'e yükleyip https://… adresinden açın.</div>';
   if (window.__noMap) h += '<div class="warn">Harita kütüphanesi yüklenemedi (internet?). Algılama yine de çalışır, noktalar kaydedilir.</div>';
+  if (window.__micWarn) h += window.__micWarn;
   if (extra) h += extra;
   if (window.__errs.length) h += '<div class="err">Hata: ' + window.__errs.slice(-2).join(' | ') + '</div>';
   el.innerHTML = h;
@@ -228,7 +235,7 @@ class Detector {
       pitch = dot(wh, l); roll = dot(wh, fi.f);
     }
     this.buf.push({ t, av, ah: len(ah), wh: len(wh), pitch, roll });
-    while (this.buf.length && this.buf[0].t < t - 6) this.buf.shift();
+    while (this.buf.length && this.buf[0].t < t - 12) this.buf.shift();
 
     const warm = t - this.t0 > 2.0;
     if (!this.pending && warm && t - this.lastEvt > this.cfg.refractory && Math.abs(av) > this.cfg.trig) {
@@ -337,7 +344,8 @@ const store = (() => {
   try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
   d = d || {};
   d.events = d.events || []; d.tracks = d.tracks || [];
-  d.settings = Object.assign({ trig: 2.5, sound: true, testMode: false, showNoise: false }, d.settings || {});
+  d.settings = Object.assign({ trig: 2.5, sound: true, testMode: false, showNoise: false, training: false }, d.settings || {});
+  d.training = d.training || [];
   return d;
 })();
 let saveTimer = null;
@@ -396,6 +404,17 @@ function drawEvents() {
   }
   $('nC').textContent = n.cukur; $('nK').textContent = n.kasis; $('nB').textContent = n.belirsiz;
   $('nG').textContent = n.gurultu; $('nL').textContent = labeled;
+  const tc = store.training.filter(x => x.label === 'cukur').length, tk = store.training.filter(x => x.label === 'kasis').length;
+  $('nTc').textContent = tc; $('nTk').textContent = tk;
+  $('trCount').style.display = (store.training.length || store.settings.training) ? '' : 'none';
+  if (HAS_MAP) for (const s of store.training) {
+    if (s.lat == null) continue;
+    const m = L.circleMarker([s.lat, s.lng], { radius: 10, color: '#ffffff', weight: 2, dashArray: '3 3', fillColor: COLORS[s.label], fillOpacity: .35 }).addTo(evLayer);
+    m.bindPopup(() => trainPopup(s), { maxWidth: 280 });
+    m.on('popupopen', ev => { const el = ev.popup.getElement(); const b = el && el.querySelector('[data-tdel]'); if (b) b.onclick = () => {
+      if (b.dataset.armed) { store.training = store.training.filter(x => x !== s); save(); map.closePopup(); drawEvents(); }
+      else { b.dataset.armed = 1; b.textContent = 'Silmek için tekrar dokunun'; b.style.color = '#ff4d4d'; } }; });
+  }
 }
 
 function traceSvg(tr) {
@@ -558,9 +577,11 @@ async function start() {
     if (motionTotal === 0) showDiag('<div class="err">' + (window.__permNote || '') + 'Başlattıktan sonra 3 saniyedir hiç hareket sensörü verisi gelmedi. Sayfa https ile açılmadıysa ya da tarayıcı sensör erişimini engelliyorsa bu olur. Chrome\'da: Ayarlar › Site ayarları › Hareket sensörleri › İzin ver.</div>');
     else showDiag(store.settings.testMode ? '<div style="margin-top:6px">✓ Sensör çalışıyor. Masa testi: telefonu masaya koyup yanına yumrukla vurun ya da telefonu 3–4 cm kaldırıp masaya bırakın.</div>' : '');
   }, 3000);
+  if (store.settings.training) micStart();
   running = true; $('startBtn').textContent = 'Durdur'; $('startBtn').classList.add('on'); setFollow(true);
 }
 function stop() {
+  micStop();
   window.removeEventListener('devicemotion', onMotion);
   if (gpsWatch != null) navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null;
   if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
@@ -597,10 +618,16 @@ requestAnimationFrame(drawGraph);
 function applySettings() {
   const s = store.settings;
   $('trig').value = s.trig; $('trigV').textContent = (+s.trig).toFixed(1) + ' m/s²';
+  $('training').checked = s.training;
+  $('cMic').style.display = s.training ? '' : 'none';
   $('sound').checked = s.sound; $('testMode').checked = s.testMode; $('showNoise').checked = s.showNoise;
   det.cfg.trig = +s.trig; det.cfg.testMode = s.testMode;
 }
 $('trig').oninput = e => { store.settings.trig = +e.target.value; applySettings(); save(); };
+$('training').onchange = e => {
+  store.settings.training = e.target.checked; applySettings(); save();
+  if (running) { if (e.target.checked) micStart(); else micStop(); }
+};
 $('sound').onchange = e => { store.settings.sound = e.target.checked; save(); };
 $('testMode').onchange = e => { store.settings.testMode = e.target.checked; applySettings(); save(); };
 $('showNoise').onchange = e => { store.settings.showNoise = e.target.checked; save(); drawEvents(); };
@@ -608,14 +635,14 @@ $('setBtn').onclick = () => $('sheet').classList.add('open');
 $('closeSheet').onclick = () => $('sheet').classList.remove('open');
 $('clrBtn').onclick = function () {
   if (!this.dataset.armed) { this.dataset.armed = 1; this.textContent = 'Emin misiniz? Tekrar dokunun'; return; }
-  store.events = []; store.tracks = []; save(); drawEvents(); drawTracks();
+  store.events = []; store.tracks = []; store.training = []; save(); drawEvents(); drawTracks();
   delete this.dataset.armed; this.textContent = '🗑️ Hepsini sil';
 };
 $('expBtn').onclick = () => {
   const d = new Date(), pad = n => String(n).padStart(2, '0');
   const name = `cukur-verisi-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
   const blob = new Blob([JSON.stringify({ version: 1, exported: d.toISOString(), ua: navigator.userAgent,
-    settings: store.settings, events: store.events, tracks: store.tracks })], { type: 'application/json' });
+    settings: store.settings, events: store.events, tracks: store.tracks, training: store.training })], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 };
@@ -645,6 +672,101 @@ $('demoBtn').onclick = () => {
   save(); drawEvents(); $('sheet').classList.remove('open');
   if (made) map.setView([c.lat + 0.0008, c.lng], 17);
 };
+
+
+// ---------- eğitim modu (sesli etiket) ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, micOn = false, micHandled = new Set(), lastLabelT = -99, lastLabelWord = '';
+function micChip(txt, cls) { chip('cMic', txt, cls); }
+function matchWord(s) {
+  s = s.toLocaleLowerCase('tr-TR');
+  if (/iptal|yanlış|yanlis/.test(s)) return 'iptal';
+  if (/[çc][uü]k[uıü]r|çokur/.test(s)) return 'cukur';
+  if (/kas[iı]s|kasiş|kasız|gasis|hasis|tümsek|hız kesici/.test(s)) return 'kasis';
+  return null;
+}
+function micStart() {
+  if (!SR) { micChip('bu tarayıcıda yok', 'bad');
+    window.__micWarn = '<div class="warn">Bu tarayıcıda ses tanıma yok. Eğitim modu için sayfayı Google Chrome ile açın.</div>'; showDiag(); return; }
+  if (micOn) return;
+  micOn = true;
+  rec = new SR(); rec.lang = 'tr-TR'; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 3;
+  rec.onstart = () => { micHandled = new Set(); micChip('dinliyor', 'good'); };
+  rec.onresult = e => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (micHandled.has(i)) continue;
+      let w = null, heard = '';
+      for (let k = 0; k < e.results[i].length && !w; k++) { heard = e.results[i][k].transcript; w = matchWord(heard); }
+      if (w) { micHandled.add(i); onVoiceLabel(w, now(), heard.trim()); }
+    }
+  };
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { micOn = false; micChip('izin yok', 'bad');
+      window.__micWarn = '<div class="err">Mikrofon izni verilmedi. Adres çubuğundaki kilit simgesinden mikrofona izin verin.</div>'; showDiag(); }
+    else if (e.error === 'network') micChip('internet yok', 'bad');
+    else if (e.error === 'audio-capture') micChip('mikrofon yok', 'bad');
+  };
+  rec.onend = () => { if (micOn && running) setTimeout(() => { try { rec.start(); } catch (err) {} }, 250); else micChip('kapalı', ''); };
+  try { rec.start(); } catch (err) { micChip('başlamadı', 'bad'); }
+}
+function micStop() { micOn = false; window.__micWarn = ''; if (rec) { try { rec.abort(); } catch (e) {} } rec = null; if ($('cMic')) micChip('kapalı', ''); }
+
+function trainFlash(color) { const f = $('trainFlash'); f.style.background = color; f.classList.add('on'); setTimeout(() => f.classList.remove('on'), 500); }
+function confirmBeep(kind) {
+  if (!actx) return;
+  const seq = kind === 'iptal' ? [[300, 0, .25]] : [[660, 0, .09], [990, .1, .12]];
+  for (const [f, dl, len] of seq) { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.value = f;
+    const t0 = actx.currentTime + dl; g.gain.setValueAtTime(.0001, t0); g.gain.exponentialRampToValueAtTime(.3, t0 + .01);
+    g.gain.exponentialRampToValueAtTime(.0001, t0 + len); o.connect(g).connect(actx.destination); o.start(t0); o.stop(t0 + len + .02); }
+}
+function onVoiceLabel(word, tw, heard) {
+  if (word === 'iptal') {
+    const last = store.training[store.training.length - 1];
+    if (last && Date.now() - last.ts < 30000) {
+      store.training.pop();
+      for (const e of store.events) if (e.labelSrc === 'ses' && e.trainId === last.id) { e.label = null; delete e.labelSrc; delete e.trainId; }
+      save(); drawEvents(); confirmBeep('iptal'); toastMsg('Son etiket iptal', '#555');
+    }
+    return;
+  }
+  if (word === lastLabelWord && tw - lastLabelT < 2.5) return;   // aynı sözün tekrarını yut
+  lastLabelT = tw; lastLabelWord = word;
+  confirmBeep(word); trainFlash(COLORS[word]); toastMsg((word === 'cukur' ? 'Çukur' : 'Kasis') + ' kaydediliyor…', COLORS[word]);
+  const tsw = Date.now();
+  setTimeout(() => saveTraining(word, tw, tsw, heard), 1200);   // sözden sonraki 1 sn'yi de al
+}
+function saveTraining(word, tw, tsw, heard) {
+  const from = tw - 8, to = tw + 1.2;
+  const raw = det.buf.filter(s => s.t >= from && s.t <= to).map(s => [+(s.t - tw).toFixed(3), +s.av.toFixed(2), +s.ah.toFixed(2), Math.round(s.wh),
+    s.pitch == null ? null : Math.round(s.pitch), s.roll == null ? null : Math.round(s.roll)]);
+  const speeds = det.speeds.filter(s => s.t >= tw - 15 && s.t <= to).map(s => [+(s.t - tw).toFixed(2), +(s.v * 3.6).toFixed(1)]);
+  // en büyük sarsıntının zamanı (sözden önceki 8 sn içinde)
+  let pk = null; for (const r of raw) if (r[0] <= 0.3 && (!pk || Math.abs(r[1]) > Math.abs(pk[1]))) pk = r;
+  const p = pk ? posAt(tw + pk[0]) : posAt(tw);
+  const id = 'tr' + tsw.toString(36);
+  const sample = { id, ts: tsw, label: word, heard, lat: p ? +p.lat.toFixed(6) : null, lng: p ? +p.lng.toFixed(6) : null,
+    gpsAcc: p && p.acc != null ? Math.round(p.acc) : null, peakAt: pk ? pk[0] : null, peakAv: pk ? pk[1] : null,
+    kmh: det.speedAt(tw) == null ? null : Math.round(det.speedAt(tw) * 3.6), fwdConf: +det.fwdInfo().conf.toFixed(2),
+    cols: ['t (sözden önce −sn)', 'dikey ivme m/s²', 'yatay ivme m/s²', 'dönme °/s', 'öne-arka yatma °/s', 'yana yatma °/s'], raw, speeds };
+  store.training.push(sample);
+  // aynı penceredeki otomatik algılamayı da etiketle
+  let best = null;
+  for (const e of store.events) if (e.ts >= tsw - 8500 && e.ts <= tsw + 500 && !e.label && (!best || e.peakG > best.peakG)) best = e;
+  if (best) { best.label = word; best.labelSrc = 'ses'; best.trainId = id; sample.matchedEvent = best.id; sample.autoType = best.type; }
+  save(); drawEvents();
+  toastMsg((word === 'cukur' ? 'Çukur' : 'Kasis') + ' kaydedildi' + (best ? ` (tahmin: ${NAMES[best.type]})` : ''), COLORS[word]);
+}
+function toastMsg(msg, bg) { const t = $('toast'); t.textContent = msg; t.style.background = bg; t.style.fontSize = '17px';
+  t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => { t.classList.remove('show'); t.style.fontSize = ''; }, 1600); }
+function trainPopup(s) {
+  const tr = s.raw.filter((r, i) => i % 2 === 0).map(r => [r[0] + 8, r[1]]);
+  const time = new Date(s.ts).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return `<div class="pp"><h3 style="color:${COLORS[s.label]}">🎙️ Eğitim: ${s.label === 'cukur' ? 'Çukur' : 'Kasis'}</h3>
+    <div class="meta">${time} · ${s.kmh != null ? s.kmh + ' km/h' : 'hız yok'} · duyulan: “${s.heard || ''}”</div>
+    ${traceSvg(tr)}
+    <div class="meta" style="margin-top:4px">Son 8 sn dikey ivme. En büyük sarsıntı sözden ${s.peakAt != null ? Math.abs(s.peakAt).toFixed(1) + ' sn önce' : '—'}${s.autoType ? ' · otomatik tahmin: ' + NAMES[s.autoType] : ' · otomatik algılama yoktu'}</div>
+    <button class="del" data-tdel="1">Bu eğitim kaydını sil</button></div>`;
+}
 
 applySettings(); drawTracks(); drawEvents(); showDiag();
 const fb = store.events[store.events.length - 1];
