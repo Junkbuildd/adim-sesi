@@ -281,7 +281,8 @@ class Detector {
     // 4) öncesinde yavaşlama
     let vBefore = null;
     for (const s of this.speeds) if (s.t >= tTrig - 7 && s.t <= tTrig - 2) vBefore = Math.max(vBefore || 0, s.v);
-    const drop = (vBefore && vNow != null && vBefore > 1) ? (vBefore - vNow) / vBefore : null;
+    // GPS titremesini yavaşlama sanmamak için öncesinde en az 15 km/h gerekir
+    const drop = (vBefore && vNow != null && vBefore >= 15 / 3.6) ? (vBefore - vNow) / vBefore : null;
 
     // 5) yatma şekli
     let pMax = 0, rMax = 0, hasRot = false, whMax = 0, ahMax = 0;
@@ -306,8 +307,11 @@ class Detector {
     if (doubleHit === true) why.push('ön+arka teker darbesi ✓');
 
     let type = s >= 0.9 ? 'cukur' : s <= -0.9 ? 'kasis' : 'belirsiz';
-    const handling = whMax > 150 || ahMax > 1.6 * peak + 2;
-    if (handling) { type = 'gurultu'; why.push('telefon hareketi gibi'); }
+    const rotH = whMax > 150, latH = ahMax > 1.6 * peak + 2;
+    if (rotH || latH) {
+      type = 'gurultu';
+      why.push('telefon hareketi gibi: ' + [rotH ? `telefon döndü ${Math.round(whMax)}°/s` : '', latH ? `yana savruldu ${ahMax.toFixed(1)} m/s²` : ''].filter(Boolean).join(', '));
+    }
 
     const base = win.length ? win[0].t : tTrig;
     const trace = [];
@@ -318,7 +322,7 @@ class Detector {
       t: tTrig, type, score: +s.toFixed(2), peakG: +(peak / 9.81).toFixed(2),
       firstSign, durMs: Math.round(dur * 1000), drop: drop == null ? null : +drop.toFixed(2),
       kmh: vNow == null ? null : Math.round(vNow * 3.6), R: R == null ? null : +R.toFixed(2),
-      doubleHit, why, trace
+      doubleHit, whMax: Math.round(whMax), ahMax: +ahMax.toFixed(2), why, trace
     };
   }
 }
@@ -469,9 +473,10 @@ function onPos(p) {
   if (!HAS_MAP) {} else if (!meMarker) meMarker = L.circleMarker([pos.lat, pos.lng], { radius: 7, color: '#fff', weight: 2, fillColor: '#3ccf7a', fillOpacity: 1 }).addTo(map);
   else meMarker.setLatLng([pos.lat, pos.lng]);
   if (follow) map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 16), { animate: false });
-  if (curTrack && c.accuracy < 50) {
+  // rota: yalnızca araç gerçekten hareket ederken ve konum yeterince doğruyken
+  if (curTrack && c.accuracy < 30 && sp != null && sp > 1.5) {
     const last = curTrack[curTrack.length - 1];
-    if (!last || hav({ lat: last[0], lng: last[1] }, pos) > 12) {
+    if (!last || hav({ lat: last[0], lng: last[1] }, pos) > Math.max(12, c.accuracy)) {
       curTrack.push([+pos.lat.toFixed(6), +pos.lng.toFixed(6)]);
       if (!HAS_MAP) {} else if (!curLine) curLine = L.polyline(curTrack, { color: '#3ccf7a', weight: 4, opacity: .7 }).addTo(trackLayer);
       else curLine.setLatLngs(curTrack);
